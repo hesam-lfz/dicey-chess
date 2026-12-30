@@ -66,6 +66,9 @@ async function getAISmartMove_fetch(
     maxThinkingTime: 100,
     depth: 18,
   };
+  const controller = new AbortController();
+  // Set a 5 sec. time out for ai server:
+  const timeoutId = setTimeout(() => controller.abort(), 5_000);
   let possibleMoves;
   // If a check move is disallowed (not last move in current turn's move-set)
   // ensure the ai engine will exclude such check moves:
@@ -74,19 +77,31 @@ async function getAISmartMove_fetch(
     if (possibleMoves) params.searchmoves = possibleMoves;
     if (DebugOn) console.log('added searchmoves:', possibleMoves);
   }
-  const response = await fetch(chessAiEngineUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(params),
-  });
-  // Ensure the response status indicates success:
-  if (!response.ok) {
-    // If the status code is not in the successful range, throw an error:
-    throw new Error(`AI engine API fetch error: ${response.status}`);
+
+  let chessApiMessage;
+  try {
+    // time out if no reponse for a while from smart ai server:
+    const response = await fetch(chessAiEngineUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(params),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`AI engine API fetch error: ${response.status}`);
+    }
+    chessApiMessage = await response.json();
+  } catch (error) {
+    console.warn('Smart AI request failed; switching to random moves.', error);
+    settings.AIPlayerIsSmart = false;
+    chessAiEngine_fallbackActivated = true;
+    return chessAiEngineApi_getAIRandomMove(isLastMoveInTurn);
+  } finally {
+    clearTimeout(timeoutId);
   }
-  const chessApiMessage = await response.json();
+
   // The chess AI engine may not return a move. It also has a bug that it ignores the
   // 'searchmoves' param and returns a move that wasn't in the allowed move set.
   // If that happens, fallback to random move here:
